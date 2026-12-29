@@ -78,8 +78,14 @@ class StudentProgressService:
     ) -> FullStudentProgressDocument:
         """
         Retrieves active student progress record or initializes a fresh document from roadmap_data.
+        Checks write-through memory store first so just-submitted updates are never
+        overwritten by DB read lag or failed secondary persistence.
         """
-        # 1. Check MongoDB if connected
+        # 1. Check Memory Store (write-through cache holds freshest mutations)
+        if path_id in self._memory_store:
+            return self._memory_store[path_id]
+
+        # 2. Check MongoDB if connected
         if self.db is not None:
             try:
                 doc_raw = await self.db.student_progress.find_one({"path_id": path_id})
@@ -90,10 +96,6 @@ class StudentProgressService:
                     return doc_obj
             except Exception as e:
                 print(f"[StudentProgressService DB Notice] {e}")
-
-        # 2. Check Memory Store
-        if path_id in self._memory_store:
-            return self._memory_store[path_id]
 
         # 3. Initialize fresh record from roadmap
         rm = roadmap_data or {}
@@ -258,7 +260,12 @@ class StudentProgressService:
                 )
                 if existing:
                     existing.marks_obtained = float(m.get("marks_obtained", existing.marks_obtained))
-                    existing.percentage = round((existing.marks_obtained / existing.max_marks) * 100, 1)
+                    max_m = float(m.get("max_marks", existing.max_marks or 100.0))
+                    existing.max_marks = max_m
+                    existing.percentage = round((existing.marks_obtained / max_m) * 100, 1) if max_m > 0 else 0.0
+                    # Move updated record to end so latest submitted score is always at index -1
+                    prof.cbse_subject_scores.remove(existing)
+                    prof.cbse_subject_scores.append(existing)
                 else:
                     marks = float(m.get("marks_obtained", 0.0))
                     max_m = float(m.get("max_marks", 100.0))
@@ -549,6 +556,7 @@ class StudentProgressService:
             "replan_proposal": doc.pending_replan_proposal.model_dump() if doc.pending_replan_proposal else None,
             "recent_academic_scores": [s.model_dump() for s in doc.profile_tracking.cbse_subject_scores[-4:]],
             "standardized_tests": [t.model_dump() for t in doc.profile_tracking.standardized_tests],
+            "weekly_study_availability_hours": doc.profile_tracking.weekly_study_availability_hours,
             "updated_at": doc.updated_at
         }
 

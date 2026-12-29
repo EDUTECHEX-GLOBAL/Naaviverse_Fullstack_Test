@@ -173,6 +173,102 @@ class TestPhase24EndToEndIntegration(unittest.TestCase):
             missing.append("Weekly Study Availability Hours")
         self.assertEqual(len(missing), 3)
 
+        # Real dynamic _evaluate_profile_health tests across education stages, streams, scores & destinations
+        from main import _evaluate_profile_health
+
+        # A. Verified UC Irvine + Complete Grade 11 CBSE PCM + CS + IELTS -> Ready & Eligible
+        res_uci = _evaluate_profile_health({
+            "education_stage": "school",
+            "grade": "Grade 11",
+            "curriculum": "CBSE",
+            "stream": "Science (PCM + CS)",
+            "current_performance": "88%",
+            "weekly_study_availability_hours": 20,
+            "destination_goal": "Bachelor's • Computer Science • UC Irvine • USA",
+            "targetUniversity": "University of California, Irvine",
+            "target_destination": "USA",
+            "financial_constraint_tier": "Standard / Moderate",
+            "standardized_tests": [{"test_type": "IELTS", "total_score": 7.5}]
+        })
+        self.assertTrue(res_uci["is_complete"])
+        self.assertEqual(res_uci["eligibility_status"], "eligible")
+        self.assertTrue(res_uci["policy_verified"])
+
+        # B. ICSE PCB targeting Medicine at Manchester UK -> No CS or CBSE recommendations!
+        res_med = _evaluate_profile_health({
+            "education_stage": "school",
+            "grade": "Grade 12",
+            "curriculum": "ICSE",
+            "stream": "Science (PCB)",
+            "current_performance": "90% and above",
+            "weekly_study_availability_hours": 18,
+            "destination_goal": "Bachelor's • Medicine / MBBS • University of Manchester • UK",
+            "targetUniversity": "University of Manchester",
+            "target_destination": "UK",
+            "financial_constraint_tier": "Standard",
+            "standardized_tests": [{"test_type": "IELTS", "total_score": 7.5}]
+        })
+        self.assertTrue(res_med["is_complete"])
+        self.assertNotIn("CBSE", res_med["dynamic_header_title"])
+        self.assertFalse(any("computer science" in r.lower() for r in res_med["actionable_recommendations"]))
+
+        # C. Commerce without Math targeting Purdue CS -> Mandatory prerequisite gap, NOT Ready!
+        res_comm = _evaluate_profile_health({
+            "education_stage": "school",
+            "grade": "Grade 12",
+            "curriculum": "CBSE",
+            "stream": "Commerce",
+            "selected_subjects": ["Accountancy", "Business Studies", "Economics"],
+            "current_performance": "84%",
+            "weekly_study_availability_hours": 16,
+            "destination_goal": "Bachelor's • Computer Science • Purdue University • USA",
+            "targetUniversity": "Purdue University",
+            "target_destination": "USA",
+            "financial_constraint_tier": "Moderate"
+        })
+        self.assertFalse(res_comm["is_complete"])
+        self.assertEqual(res_comm["eligibility_status"], "not_eligible")
+        self.assertGreater(res_comm["profile_progress_pct"], res_comm["readiness_score"])
+
+        # D. Unverified university (Case Western) + 60% Math -> not_eligible & policy_verified=False
+        res_cwru = _evaluate_profile_health({
+            "education_stage": "school",
+            "grade": "Grade 11",
+            "curriculum": "CBSE",
+            "stream": "Science (PCM)",
+            "academic_scores": [{"subject": "Mathematics", "academic_term": "Finals", "percentage": 60}],
+            "weekly_study_availability_hours": 15,
+            "destination_goal": "Bachelor's • Computer Science • Case Western Reserve University • USA",
+            "target_destination": "USA",
+            "financial_constraint_tier": "Moderate"
+        })
+        self.assertFalse(res_cwru["is_complete"])
+        self.assertFalse(res_cwru["policy_verified"])
+        self.assertEqual(res_cwru["eligibility_status"], "not_eligible")
+
+        # E. Undergraduate B.Tech -> Master's Data Science at Waterloo (unverified) -> needs_verification
+        res_ug = _evaluate_profile_health({
+            "education_stage": "undergraduate",
+            "current_degree": "B.Tech",
+            "curriculum": "University",
+            "stream": "Computer Science",
+            "current_performance": "88%",
+            "weekly_study_availability_hours": 18,
+            "destination_goal": "Master's • Data Science • University of Waterloo • Canada",
+            "target_destination": "Canada",
+            "financial_constraint_tier": "Moderate"
+        })
+        self.assertFalse(res_ug["is_complete"])
+        self.assertEqual(res_ug["eligibility_status"], "needs_verification")
+        self.assertIn("B.Tech", res_ug["dynamic_header_title"])
+        self.assertGreaterEqual(len(res_ug["verification_needed"]), 1)
+
+        # F. Empty profile -> 0% progress, 0% readiness, no fake defaults
+        res_empty = _evaluate_profile_health({})
+        self.assertFalse(res_empty["is_complete"])
+        self.assertEqual(res_empty["profile_progress_pct"], 0.0)
+        self.assertEqual(res_empty["readiness_score"], 0.0)
+
     # ─────────────────────────────────────────────────────────────────────────
     # 3. Profile creation to pathway generation
     # ─────────────────────────────────────────────────────────────────────────

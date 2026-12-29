@@ -1,5 +1,5 @@
-git status// [check] CORRECTED App.js
-import React, { Fragment, useEffect, useRef } from "react";
+// [check] CORRECTED App.js
+import React, { Fragment, useEffect, useRef, lazy, Suspense } from "react";
 import { Helmet } from "react-helmet-async";
 import AOS from "aos";
 import "aos/dist/aos.css";
@@ -12,6 +12,12 @@ import MapsPage from "./pages/MapsPage";
 import Loginpage from "./pages/login/loginpage";
 import NewHomePage from "./pages/Registration/Home";
 import Dashboard from "./pages/dashboard/dashboard";
+import PurchaseSuccess from "./pages/PurchaseSuccess";
+import RoutePage from "./pages/RoutePage/routepage";
+import NaaviExclusivePage from "./pages/NaaviExclusive/NaaviExclusivePage";
+import PartnerExclusiveDashboard from "./pages/NaaviExclusive/PartnerExclusiveDashboard";
+import Chatbot from "./components/Chatbot/Chatbot";
+import PartnerChatbot from "./components/Chatbot/PartnerChatbot";
 
 /* ================= LAZY-LOADED CHUNKS FOR CODE SPLITTING ================= */
 /* User Subpages */
@@ -28,14 +34,23 @@ const PathPage = lazy(() => import("./components/Pathview/PathPage"));
 const StepsListPage = lazy(() => import("./pages/accDashbaoard/StepsListPage"));
 const ServicesListPage = lazy(() => import("./pages/accDashbaoard/ServicesListPage"));
 
-/* ================= OTHER ================= */
-import PurchaseSuccess from "./pages/PurchaseSuccess";
-import RoutePage from "./pages/RoutePage/routepage";
-import NaaviExclusivePage from "./pages/NaaviExclusive/NaaviExclusivePage";
-import PartnerExclusiveDashboard from "./pages/NaaviExclusive/PartnerExclusiveDashboard";
-import { SvgCheckCircle } from "./utils/SvgIcons";
-import Chatbot from "./components/Chatbot/Chatbot";
-import PartnerChatbot from "./components/Chatbot/PartnerChatbot";
+/* Admin */
+const AdminLogin = lazy(() => import("./pages/AdminLogin"));
+const AdminAccDashbaoard = lazy(() => import("./pages/AdminAccDashbaoard"));
+const AdminProfilePage = lazy(() => import("./pages/AdminAccDashbaoard/Profile/profile_page"));
+
+/* Super Admin */
+const SuperAdminLogin = lazy(() => import("./AdminDashboard/pages/SuperAdminLogin"));
+const AdminDashboard = lazy(() => import("./AdminDashboard/pages/AdminDashboard"));
+const HomeDashboard = lazy(() => import("./AdminDashboard/components/Home"));
+const ContactList = lazy(() => import("./AdminDashboard/components/ContactList"));
+const SubscriptionList = lazy(() => import("./AdminDashboard/components/SubscriptionList"));
+const VisitorsList = lazy(() => import("./AdminDashboard/components/VisitorsList"));
+const MarketplaceAssistance = lazy(() => import("./AdminDashboard/components/MarketplaceAssistance"));
+const ObserverQualityDashboard = lazy(() => import("./AdminDashboard/components/ObserverQualityDashboard"));
+
+/* Template Router */
+const AppRouter = lazy(() => import("./router/AppRouter"));
 
 const BASE_URL = process.env.REACT_APP_API_BASE_URL;
 
@@ -111,6 +126,8 @@ function App() {
       <BrowserRouter>
         <VisitorLogger />
         <ScrollToTop />
+        <Chatbot />
+        <PartnerChatbot />
         <Suspense fallback={<RouteSuspenseFallback />}>
           <Routes>
 

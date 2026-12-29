@@ -26,10 +26,14 @@ import math
 import os
 import re
 import time
+import importlib
 from functools import lru_cache
 from typing import Any, Dict, List, Optional, Set, Tuple, Union
 
-import numpy as np
+try:
+    import numpy as np
+except ImportError:
+    np = None
 
 try:
     from agent_contracts import (
@@ -44,9 +48,10 @@ except ImportError:
     pass
 
 try:
-    import rapidfuzz
-    from rapidfuzz import fuzz
-except ImportError:
+    _rf_mod = importlib.import_module("rapidfuzz")
+    rapidfuzz = _rf_mod
+    fuzz = getattr(_rf_mod, "fuzz", None)
+except Exception:
     rapidfuzz = None
     fuzz = None
 
@@ -282,7 +287,7 @@ class SemanticSimilarityService:
     def __init__(self):
         self._st_model = None
         self._st_attempted = False
-        self._vector_cache: Dict[str, np.ndarray] = {}
+        self._vector_cache: Dict[str, Any] = {}
         self._vocab: Dict[str, int] = {}
         self._idf: Dict[str, float] = {}
 
@@ -299,7 +304,7 @@ class SemanticSimilarityService:
                 self._st_model = None
         return self._st_model
 
-    def build_vector(self, text: str) -> np.ndarray:
+    def build_vector(self, text: str) -> Any:
         """Constructs a normalized dense/subword TF-IDF embedding vector."""
         cache_key = normalize_text_fingerprint(text)
         if cache_key in self._vector_cache:
@@ -308,9 +313,13 @@ class SemanticSimilarityService:
         st = self._get_st_model()
         if st is not None:
             try:
-                vec = st.encode(text, convert_to_numpy=True)
-                norm = np.linalg.norm(vec)
-                vec = vec / norm if norm > 0 else vec
+                vec = st.encode(text, convert_to_numpy=(np is not None))
+                if np is not None and isinstance(vec, np.ndarray):
+                    norm = np.linalg.norm(vec)
+                    vec = vec / norm if norm > 0 else vec
+                else:
+                    norm = math.sqrt(sum(float(x) * float(x) for x in vec))
+                    vec = [float(x) / norm for x in vec] if norm > 0 else vec
                 self._vector_cache[cache_key] = vec
                 return vec
             except Exception:
@@ -318,7 +327,10 @@ class SemanticSimilarityService:
 
         # High-precision subword + character n-gram hashing vectorizer (256-dim)
         DIM = 256
-        vec = np.zeros(DIM, dtype=np.float32)
+        if np is not None:
+            vec = np.zeros(DIM, dtype=np.float32)
+        else:
+            vec = [0.0] * DIM
         words = cache_key.split()
 
         # Word unigrams and character 3-grams
@@ -332,9 +344,14 @@ class SemanticSimilarityService:
             idx = int(hashlib.md5(t.encode("utf-8")).hexdigest(), 16) % DIM
             vec[idx] += 1.0
 
-        norm = np.linalg.norm(vec)
-        if norm > 0:
-            vec = vec / norm
+        if np is not None and isinstance(vec, np.ndarray):
+            norm = np.linalg.norm(vec)
+            if norm > 0:
+                vec = vec / norm
+        else:
+            norm = math.sqrt(sum(x * x for x in vec))
+            if norm > 0:
+                vec = [x / norm for x in vec]
         self._vector_cache[cache_key] = vec
         return vec
 
@@ -350,8 +367,11 @@ class SemanticSimilarityService:
         vec_a = self.build_vector(text_a)
         vec_b = self.build_vector(text_b)
 
-        sim = float(np.dot(vec_a, vec_b))
-        return max(0.0, min(1.0, round(sim, 4)))
+        if np is not None and isinstance(vec_a, np.ndarray) and isinstance(vec_b, np.ndarray):
+            sim = float(np.dot(vec_a, vec_b))
+        else:
+            sim = sum(float(a) * float(b) for a, b in zip(vec_a, vec_b))
+        return max(0.0, min(1.0, round(float(sim), 4)))
 
 
 # ══════════════════════════════════════════════════════════════════════════════

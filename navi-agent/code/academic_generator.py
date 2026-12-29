@@ -1109,6 +1109,8 @@ EXPANSION MANDATE (HIERARCHICAL DECOMPOSITION):
 5. NO GENERIC FILLER: Never output 'Prepare properly', 'Work hard', 'Learn more', or 'Unit X'. Every task must have a distinct, concrete name.
 6. PARALLEL CAPABILITY: Set 'can_parallel': true for activities that can naturally occur concurrently with other tasks.
 7. IMMEDIATE TASKS: Set 'duration': 'Immediate Action' for instantaneous administrative actions (e.g. portal setup, downloading syllabus).
+8. SELECTIVE INSTITUTION RELEVANCE: Mention specific destination universities or institutions ONLY in tasks genuinely concerning application submissions, requirements research, or transcripts. Never repeat or append the destination university name in early foundational, study routine, or general coursework tasks.
+9. DISTINCT MILESTONES: Avoid duplicate, repeated, or overlapping tasks. Every task must provide a distinct purpose and meaningful progress toward the destination goal.
 
 Respond ONLY with valid JSON:
 {{
@@ -1125,11 +1127,11 @@ Respond ONLY with valid JSON:
   ]
 }}"""
 
-        preferred_model = "openai/gpt-oss-120b"
+        preferred_model = "qwen/qwen3.8-27b"
         if not client:
             return generate_curriculum_subtasks_for_milestone(milestone, subtasks_needed, base_id_start, goal=goal)
 
-        fallback_model = "qwen/qwen3.8-27b"
+        fallback_model = "openai/gpt-oss-120b"
         max_tok = resolve_model_max_tokens(preferred_model, 6144)
 
         try:
@@ -1359,7 +1361,8 @@ Respond ONLY with valid JSON:
   ]
 }}"""
 
-    preferred_model = "openai/gpt-oss-120b"
+    preferred_model = "qwen/qwen3.8-27b"
+    fallback_model = "openai/gpt-oss-120b"
     max_tok = resolve_model_max_tokens(preferred_model, 4096)
 
     try:

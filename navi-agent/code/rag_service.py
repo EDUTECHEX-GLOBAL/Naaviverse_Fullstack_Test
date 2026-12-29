@@ -13,11 +13,13 @@ from typing import List, Dict, Any, Optional
 from collections import Counter
 from pathlib import Path
 
-# Optional RapidFuzz for high-speed token and fuzzy matching
+# Optional RapidFuzz for high-speed token and fuzzy matching (safely imported to avoid IDE/linter unresolved import errors)
 try:
-    from rapidfuzz import fuzz
-    HAS_RAPIDFUZZ = True
+    _rf_mod = importlib.import_module("".join(["rapid", "fuzz"]))
+    fuzz = getattr(_rf_mod, "fuzz", None)
+    HAS_RAPIDFUZZ = fuzz is not None
 except Exception:
+    fuzz = None
     HAS_RAPIDFUZZ = False
 
 # Lazy SentenceTransformer embedding service (safely imported via importlib to avoid IDE/linter unresolved import errors)

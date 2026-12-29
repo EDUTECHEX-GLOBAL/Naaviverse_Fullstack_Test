@@ -419,6 +419,116 @@ class TestPhase23ProgressAndReplanning(unittest.TestCase):
 
         run_coro(run_test())
 
+    # ─── SCENARIO 14: BOUNDARY TESTS (64/65/66% & 13/14/15 HRS/WK) ──────────
+    def test_14_threshold_boundaries_marks_and_hours(self):
+        """Verifies strict boundary thresholds for academic marks (64/65/66%) and study hours (13/14/15 hrs/wk)."""
+        async def run_test():
+            dest = "Bachelor's • Computer Science • Case Western Reserve University • USA"
+
+            # Marks boundary: 64% fails, 65% passes, 66% passes (with valid hours=16, SAT=1480)
+            for score_val, expected_pass in [(64.0, False), (65.0, True), (66.0, True)]:
+                pid = f"boundary_mark_{int(score_val)}"
+                await self.progress_svc.update_academic_profile_tracking(
+                    path_id=pid,
+                    profile_data={
+                        "weekly_study_availability_hours": 16.0,
+                        "cbse_marks": [{"subject": "Mathematics", "academic_term": "Class 11 Finals", "marks_obtained": score_val, "max_marks": 100.0}],
+                        "standardized_tests": [{"test_type": "SAT", "total_score": 1480, "retake_planned": False}]
+                    },
+                    roadmap_data=self.pathway
+                )
+                ev = await self.replan_engine.evaluate_signals_comprehensive(
+                    path_id=pid,
+                    roadmap_data=self.pathway,
+                    destination_name=dest,
+                    active_route_type="standard_balanced",
+                    submitted_signals={"subject": "Mathematics", "term": "Class 11 Finals", "score": score_val, "sat_score": 1480, "weekly_hours": 16.0}
+                )
+                self.assertEqual(ev["evaluated_signals"]["marks_passed"], expected_pass, f"Expected marks_passed={expected_pass} for {score_val}%")
+                has_drop = any(t[0] == ReplanTriggerType.ACADEMIC_PERFORMANCE_DROP for t in ev["triggers"])
+                self.assertEqual(has_drop, not expected_pass)
+
+            # Availability boundary: 13h fails, 14h passes, 15h passes (with valid Math=80%, SAT=1480)
+            for hrs_val, expected_pass in [(13.0, False), (14.0, True), (15.0, True)]:
+                pid = f"boundary_hrs_{int(hrs_val)}"
+                await self.progress_svc.update_academic_profile_tracking(
+                    path_id=pid,
+                    profile_data={
+                        "weekly_study_availability_hours": hrs_val,
+                        "cbse_marks": [{"subject": "Mathematics", "academic_term": "Class 11 Finals", "marks_obtained": 80.0, "max_marks": 100.0}],
+                        "standardized_tests": [{"test_type": "SAT", "total_score": 1480, "retake_planned": False}]
+                    },
+                    roadmap_data=self.pathway
+                )
+                ev = await self.replan_engine.evaluate_signals_comprehensive(
+                    path_id=pid,
+                    roadmap_data=self.pathway,
+                    destination_name=dest,
+                    active_route_type="standard_balanced",
+                    submitted_signals={"subject": "Mathematics", "term": "Class 11 Finals", "score": 80.0, "sat_score": 1480, "weekly_hours": hrs_val}
+                )
+                self.assertEqual(ev["evaluated_signals"]["hours_passed"], expected_pass, f"Expected hours_passed={expected_pass} for {hrs_val}h")
+                has_hrs = any(t[0] == ReplanTriggerType.STUDY_HOURS_REDUCTION for t in ev["triggers"])
+                self.assertEqual(has_hrs, not expected_pass)
+
+        run_coro(run_test())
+
+    # ─── SCENARIO 15: COMBINED UNMET THRESHOLDS (MATH 60% + 13 HRS/WK) ───────
+    def test_15_combined_math_60_hours_13_sat_1480_detour(self):
+        """Verifies Math 60% + 13h/wk triggers both interventions and never falsely marks route optimal."""
+        async def run_test():
+            dest = "Bachelor's • Computer Science • Case Western Reserve University • USA"
+            pid = "combined_60_13_test"
+            await self.progress_svc.update_academic_profile_tracking(
+                path_id=pid,
+                profile_data={
+                    "weekly_study_availability_hours": 13.0,
+                    "cbse_marks": [{"subject": "Mathematics", "academic_term": "Class 11 Finals", "marks_obtained": 60.0, "max_marks": 100.0}],
+                    "standardized_tests": [{"test_type": "SAT", "total_score": 1480, "retake_planned": False}]
+                },
+                roadmap_data=self.pathway
+            )
+            ev = await self.replan_engine.evaluate_signals_comprehensive(
+                path_id=pid,
+                roadmap_data=self.pathway,
+                destination_name=dest,
+                active_route_type="standard_balanced",
+                submitted_signals={"subject": "Mathematics", "term": "Class 11 Finals", "score": 60.0, "sat_score": 1480, "weekly_hours": 13.0}
+            )
+            self.assertFalse(ev["evaluated_signals"]["marks_passed"])
+            self.assertFalse(ev["evaluated_signals"]["hours_passed"])
+            self.assertTrue(ev["evaluated_signals"]["sat_passed"])
+
+            t_types = {t[0] for t in ev["triggers"]}
+            self.assertIn(ReplanTriggerType.ACADEMIC_PERFORMANCE_DROP, t_types)
+            self.assertIn(ReplanTriggerType.STUDY_HOURS_REDUCTION, t_types)
+
+            # Verify check messages never state passing text for failing checks
+            marks_chk = ev["checks"][0]
+            hours_chk = ev["checks"][1]
+            self.assertFalse(marks_chk["passed"])
+            self.assertIn("below", marks_chk["detail"].lower())
+            self.assertFalse(hours_chk["passed"])
+            self.assertIn("below", hours_chk["detail"].lower())
+
+            # Proposal should inject BOTH remediation and workload pacing calibration
+            prop = await self.replan_engine.generate_replan_proposal(
+                path_id=pid,
+                trigger_type=ev["triggers"][0][0],
+                trigger_rationale=ev["triggers"][0][1],
+                target_route_type="standard_balanced",
+                roadmap_data=self.pathway,
+                active_route_type="standard_balanced",
+                destination_name=dest,
+                trigger_context=ev["triggers"][0][2],
+                all_triggers=ev["triggers"]
+            )
+            added_titles = [a["title"] for a in prop.diff.added_activities]
+            self.assertTrue(any("Mathematics" in t for t in added_titles))
+            self.assertTrue(any("Pacing" in t or "Workload" in t for t in added_titles))
+
+        run_coro(run_test())
+
 
 if __name__ == "__main__":
     unittest.main()

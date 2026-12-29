@@ -458,6 +458,7 @@ export default function Dashboard({ profile, pathData, userInput, initialCurrent
   const [generatingMultiRoutes, setGeneratingMultiRoutes] = useState(false);
   const [showReplanModal, setShowReplanModal] = useState(false);
   const [activeReplanProposal, setActiveReplanProposal] = useState(null);
+  const [replanDecisionEvent, setReplanDecisionEvent] = useState(null);
 
   const altIdx = (selectedAltIdx !== undefined && selectedAltIdx !== null && selectedAltIdx >= 0) ? selectedAltIdx : 0;
   const activePath = pathData?.alternatives
@@ -467,8 +468,15 @@ export default function Dashboard({ profile, pathData, userInput, initialCurrent
   const segmentConfig = getSegmentConfig(activeSegment) || { label: activeSegment || "Selected Category", shortLabel: activeSegment || "Category" };
   const selectedFocus = `${segmentConfig.label} - ${activeSubSegment || getDefaultSubSegment(activeSegment)}`;
 
-  const handleFetchReplanProposal = async () => {
-    const curPathId = pathData?._id || pathData?.id || "default_path";
+  const handleFetchReplanProposal = async (proposalOverride = null) => {
+    if (proposalOverride && proposalOverride.proposal_id) {
+      setActiveReplanProposal(proposalOverride);
+      setShowReplanModal(true);
+      return;
+    }
+    const curPathId = activePath?._id || activePath?.db_id || activePath?.id || pathData?._id || pathData?.db_id || pathData?.id || "default_path";
+    const curRouteType = activePath?.route_type || activePath?.selected_route_type || "standard_balanced";
+    const destName = userInput?.goal || goal || activePath?.target_institution || "Target Degree";
     try {
       const res = await fetch(`${API}/api/student-progress/${curPathId}/summary`);
       if (res.ok) {
@@ -476,31 +484,87 @@ export default function Dashboard({ profile, pathData, userInput, initialCurrent
         if (sumData.replan_proposal) {
           setActiveReplanProposal(sumData.replan_proposal);
           setShowReplanModal(true);
-        } else {
-          // Trigger manual replan proposal
-          const repRes = await fetch(`${API}/api/path/replan`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              path_id: curPathId,
-              trigger_type: "manual_student_request",
-              trigger_rationale: "Student requested adaptive detour analysis"
-            })
-          });
-          if (repRes.ok) {
-            const prop = await repRes.json();
-            setActiveReplanProposal(prop);
-            setShowReplanModal(true);
-          }
+          return;
         }
+      }
+      // Fallback / generate fresh detour preview using current active roadmap
+      const repRes = await fetch(`${API}/api/path/replan`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          path_id: curPathId,
+          trigger_type: "manual_student_request",
+          trigger_rationale: "Student requested adaptive detour analysis",
+          roadmap_data: activePath,
+          active_route_type: curRouteType,
+          destination_name: destName
+        })
+      });
+      if (repRes.ok) {
+        const prop = await repRes.json();
+        setActiveReplanProposal(prop);
+        setShowReplanModal(true);
       }
     } catch (e) {
       console.warn("Could not fetch replan proposal:", e);
     }
   };
 
+  const handleApplyDetourRoadmap = (approvedProposal, approveRes) => {
+    const newRm = approveRes?.data?.updated_roadmap || approveRes?.updated_roadmap || approvedProposal?.proposed_roadmap_data;
+    if (newRm && Array.isArray(newRm.steps) && onPathGenerated && pathData) {
+      const proposedRoute = approvedProposal?.proposed_route_type || newRm.selected_route_type || newRm.route_type || activePath?.route_type || "standard_balanced";
+      const updatedPath = {
+        ...activePath,
+        ...newRm,
+        _id: activePath?._id || pathData?._id,
+        db_id: activePath?.db_id || pathData?.db_id,
+        id: activePath?.id || pathData?.id,
+        route_type: proposedRoute,
+        selected_route_type: proposedRoute,
+        option_name: proposedRoute === "standard_balanced"
+          ? "Standard Balanced Track (Calibrated Detour)"
+          : (activePath?.option_name || proposedRoute),
+        steps: newRm.steps,
+        total_steps: newRm.steps.length,
+        total_duration: approvedProposal?.proposed_duration_display || newRm.total_duration || activePath?.total_duration,
+        total_duration_months: newRm.total_duration_months || activePath?.total_duration_months,
+        authoritative_duration_months: newRm.authoritative_duration_months || newRm.total_duration_months || activePath?.authoritative_duration_months,
+        accuracy_score: approvedProposal?.observer_quality_score || activePath?.accuracy_score
+      };
+
+      if (pathData.alternatives) {
+        const newAlts = [...pathData.alternatives];
+        newAlts[altIdx] = updatedPath;
+        onPathGenerated({ ...pathData, alternatives: newAlts }, userInput, true);
+      } else {
+        onPathGenerated(updatedPath, userInput, true);
+      }
+      setMultiRouteData((prev) => {
+        if (!prev?.available_routes) return prev;
+        const nextRoutes = { ...prev.available_routes };
+        const targetKey = nextRoutes[proposedRoute] ? proposedRoute : (activePath?.route_type || proposedRoute);
+        if (nextRoutes[targetKey]) {
+          nextRoutes[targetKey] = {
+            ...nextRoutes[targetKey],
+            route_type: proposedRoute,
+            steps: newRm.steps,
+            duration_display: updatedPath.total_duration,
+            duration_months: updatedPath.total_duration_months || nextRoutes[targetKey].duration_months,
+            observer_score: updatedPath.accuracy_score || nextRoutes[targetKey].observer_score
+          };
+        }
+        return { ...prev, available_routes: nextRoutes };
+      });
+      setActiveStep(null);
+    }
+    setActiveReplanProposal(null);
+    setShowReplanModal(false);
+    setReplanDecisionEvent({ type: "approved", proposal: approvedProposal, ts: Date.now() });
+  };
+
   const handleActivityStatusUpdate = async (activityId, newStatus) => {
-    const curPathId = pathData?._id || pathData?.id || "default_path";
+    const curPathId = activePath?._id || activePath?.db_id || activePath?.id || pathData?._id || pathData?.db_id || pathData?.id || "default_path";
     try {
       await fetch(`${API}/api/student-progress/activity/update`, {
         method: "POST",
@@ -568,9 +632,9 @@ export default function Dashboard({ profile, pathData, userInput, initialCurrent
       if (pathData.alternatives) {
         const newAlts = [...pathData.alternatives];
         newAlts[selectedAltIdx] = updatedPath;
-        onPathGenerated({ ...pathData, alternatives: newAlts }, userInput);
+        onPathGenerated({ ...pathData, alternatives: newAlts }, userInput, true);
       } else {
-        onPathGenerated(updatedPath, userInput);
+        onPathGenerated(updatedPath, userInput, true);
       }
     }
 
@@ -886,11 +950,11 @@ export default function Dashboard({ profile, pathData, userInput, initialCurrent
 
     let descTimeout;
     try {
-      // 1) Patch main step description first with generous timeout for LLM generation
+      // 1) Patch main step description + heading + views in one fast synchronized call
       const descCtrl = new AbortController();
       descTimeout = setTimeout(() => {
         descCtrl.abort(new DOMException("Step regeneration timed out", "AbortError"));
-      }, 90000);
+      }, 75000);
 
       const res = await fetch(`${API}/api/path/patch-step`, {
         method: "POST",
@@ -921,56 +985,63 @@ export default function Dashboard({ profile, pathData, userInput, initialCurrent
         if (onStepPatched) onStepPatched(step.id, "__step__", { ...updatedStep });
       }
 
-      // Reset button spinner immediately so user sees instant completion
+      setStepRegenError("");
       setRegeneratingStepId(null);
 
-      // 2) Patch views (macro_view, micro_view, nano_view) in background
-      const viewFields = ["macro_view", "micro_view", "nano_view"];
-      const viewPromises = viewFields.map(async (field) => {
-        let viewTimeout;
-        try {
-          const viewCtrl = new AbortController();
-          viewTimeout = setTimeout(() => {
-            viewCtrl.abort(new DOMException("View patch timed out", "AbortError"));
-          }, 90000);
+      // 2) Check if all views were already synchronized in the primary response
+      const hasAllViews =
+        Boolean(updatedStep?.macro_view?.description || (typeof updatedStep?.macro_view === "string" && updatedStep.macro_view)) &&
+        Boolean(updatedStep?.micro_view?.description || (typeof updatedStep?.micro_view === "string" && updatedStep.micro_view)) &&
+        Boolean(updatedStep?.nano_view?.description || (typeof updatedStep?.nano_view === "string" && updatedStep.nano_view));
 
-          const viewRes = await fetch(`${API}/api/path/patch-step`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            signal: viewCtrl.signal,
-            body: JSON.stringify({
-              step_id: step.id,
-              field,
-              instruction: `Regenerate a fresh, rich ${field.replace("_view", "")} view description for this step. Make it specific and actionable.`,
-              current_step: updatedStep,
-              current_position: userInput?.current || "",
-              target_goal: userInput?.goal || "",
-              profile: profile || {},
-              content_category: activeSegment,
-              sub_segment: activeSubSegment,
-            }),
-          });
+      if (!hasAllViews) {
+        const viewFields = ["macro_view", "micro_view", "nano_view"];
+        const viewPromises = viewFields.map(async (field) => {
+          let viewTimeout;
+          try {
+            const viewCtrl = new AbortController();
+            viewTimeout = setTimeout(() => {
+              viewCtrl.abort(new DOMException("View patch timed out", "AbortError"));
+            }, 45000);
 
-          if (viewRes.ok) {
-            const viewResult = await viewRes.json();
-            return viewResult?.updated_step || null;
+            const viewRes = await fetch(`${API}/api/path/patch-step`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              signal: viewCtrl.signal,
+              body: JSON.stringify({
+                step_id: step.id,
+                field,
+                instruction: `Regenerate a fresh, rich ${field.replace("_view", "")} view description for this step. Make it specific and actionable.`,
+                current_step: updatedStep,
+                current_position: userInput?.current || "",
+                target_goal: userInput?.goal || "",
+                profile: profile || {},
+                content_category: activeSegment,
+                sub_segment: activeSubSegment,
+              }),
+            });
+
+            if (viewRes.ok) {
+              const viewResult = await viewRes.json();
+              return viewResult?.updated_step || null;
+            }
+          } catch (vErr) {
+            console.warn(`[Step Patch] ${field} view patch skipped:`, vErr.message);
+          } finally {
+            if (viewTimeout) clearTimeout(viewTimeout);
           }
-        } catch (vErr) {
-          console.warn(`[Step Patch] ${field} view patch skipped or timed out:`, vErr.message);
-        } finally {
-          if (viewTimeout) clearTimeout(viewTimeout);
-        }
-        return null;
-      });
+          return null;
+        });
 
-      const viewResults = await Promise.allSettled(viewPromises);
-      viewResults.forEach((r) => {
-        if (r.status === "fulfilled" && r.value) {
-          updatedStep = { ...updatedStep, ...r.value };
-        }
-      });
+        const viewResults = await Promise.allSettled(viewPromises);
+        viewResults.forEach((r) => {
+          if (r.status === "fulfilled" && r.value) {
+            updatedStep = { ...updatedStep, ...r.value };
+          }
+        });
 
-      if (onStepPatched) onStepPatched(step.id, "__step__", { ...updatedStep });
+        if (onStepPatched) onStepPatched(step.id, "__step__", { ...updatedStep });
+      }
 
     } catch (err) {
       console.error("[Regenerate Step Error]:", err);
@@ -1757,16 +1828,22 @@ export default function Dashboard({ profile, pathData, userInput, initialCurrent
             {/* Phase 2.3 & 2.4: Real-Time Student Progress Tracking, Navigation & Notifications */}
             {activePath && (
               <StudentProgressDashboard
-                pathId={pathData?._id || pathData?.id || "default_path"}
-                activeRouteType={activePath?.route_type || "standard_balanced"}
-                destinationName={userInput?.goal || goal || "Target Degree"}
+                pathId={activePath?._id || activePath?.db_id || activePath?.id || pathData?._id || pathData?.db_id || pathData?.id || "default_path"}
+                activeRouteType={activePath?.route_type || activePath?.selected_route_type || "standard_balanced"}
+                destinationName={userInput?.goal || goal || activePath?.target_institution || "Target Degree"}
+                currentPosition={userInput?.current || current || activePath?.current_position || ""}
+                userInput={userInput}
                 studentEmail={(() => {
                   const s = sessionStorage.getItem("nv_session");
                   return typeof s === "string" ? s.replace(/^"|"$/g, "") : "cbse_pcm_student";
                 })()}
                 profile={profile}
+                steps={steps}
+                roadmapData={activePath}
                 onOpenReplanModal={handleFetchReplanProposal}
+                onDetourApproved={handleApplyDetourRoadmap}
                 onActivityStatusUpdate={handleActivityStatusUpdate}
+                replanDecisionEvent={replanDecisionEvent}
               />
             )}
 
@@ -2139,12 +2216,13 @@ export default function Dashboard({ profile, pathData, userInput, initialCurrent
           isOpen={showReplanModal}
           proposal={activeReplanProposal}
           onClose={() => setShowReplanModal(false)}
-          onApproveSuccess={() => {
-            setShowReplanModal(false);
-            if (onProfileUpdated) onProfileUpdated();
+          onApproveSuccess={(approvedProp, approveRes) => {
+            handleApplyDetourRoadmap(approvedProp, approveRes);
           }}
-          onRejectSuccess={() => {
+          onRejectSuccess={(rejectedProp) => {
             setShowReplanModal(false);
+            setActiveReplanProposal(null);
+            setReplanDecisionEvent({ type: "rejected", proposal: rejectedProp, ts: Date.now() });
           }}
         />
       )}

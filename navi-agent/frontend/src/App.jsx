@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState, useRef, useCallback } from "react";
 import { Routes, Route, useNavigate, useLocation, Navigate } from "react-router-dom";
 import AuthFlow, { useAuth, logout } from "./pages/authflow";
 import Dashboard from "./pages/Dashboard";
@@ -31,6 +31,169 @@ import { cleanLocationText } from "./utils/textUtils";
 import "./App.css";
 
 const API = import.meta.env.VITE_API_URL || (import.meta.env.DEV ? "http://127.0.0.1:8001" : "");
+
+// ── Notification Configuration & Design System ──────────────────────────────
+const NOTIF_CONFIG = {
+  NEW_ROUTE_RECOMMENDED: {
+    bg: "#ede9fe",
+    icon: (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+        <path d="M4 17L8 7l4 6 4-4 4 8" stroke="#7c3aed" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    ),
+    tag: "Route", tagBg: "#ede9fe", tagColor: "#7c3aed",
+  },
+  ROUTE_UPDATED: {
+    bg: "#e0f2fe",
+    icon: (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+        <path d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" stroke="#0284c7" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    ),
+    tag: "Roadmap", tagBg: "#e0f2fe", tagColor: "#0284c7",
+  },
+  UPCOMING_ACTIVITY: {
+    bg: "#dcfce7",
+    icon: (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+        <polyline points="20 6 9 17 4 12" stroke="#15803d" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    ),
+    tag: "Milestone", tagBg: "#dcfce7", tagColor: "#15803d",
+  },
+  OVERDUE_ACTIVITY: {
+    bg: "#fee2e2",
+    icon: (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+        <circle cx="12" cy="12" r="10" stroke="#b91c1c" strokeWidth="2" />
+        <line x1="12" y1="8" x2="12" y2="12" stroke="#b91c1c" strokeWidth="2" strokeLinecap="round" />
+        <line x1="12" y1="16" x2="12.01" y2="16" stroke="#b91c1c" strokeWidth="2" strokeLinecap="round" />
+      </svg>
+    ),
+    tag: "Overdue", tagBg: "#fee2e2", tagColor: "#b91c1c",
+  },
+  APPLICATION_DEADLINE: {
+    bg: "#fef3c7",
+    icon: (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+        <rect x="3" y="4" width="18" height="18" rx="2" stroke="#b45309" strokeWidth="2" />
+        <line x1="16" y1="2" x2="16" y2="6" stroke="#b45309" strokeWidth="2" strokeLinecap="round" />
+        <line x1="8" y1="2" x2="8" y2="6" stroke="#b45309" strokeWidth="2" strokeLinecap="round" />
+        <line x1="3" y1="10" x2="21" y2="10" stroke="#b45309" strokeWidth="2" />
+      </svg>
+    ),
+    tag: "Deadline", tagBg: "#fef3c7", tagColor: "#b45309",
+  },
+  TEST_REMINDER: {
+    bg: "#fdf4ff",
+    icon: (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+        <path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" stroke="#a21caf" strokeWidth="2" strokeLinecap="round" />
+      </svg>
+    ),
+    tag: "Test", tagBg: "#fdf4ff", tagColor: "#a21caf",
+  },
+  BLOCKED_PREREQUISITE: {
+    bg: "#fff7ed",
+    icon: (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+        <rect x="3" y="11" width="18" height="11" rx="2" stroke="#c2410c" strokeWidth="2" />
+        <path d="M7 11V7a5 5 0 0110 0v4" stroke="#c2410c" strokeWidth="2" strokeLinecap="round" />
+      </svg>
+    ),
+    tag: "Blocked", tagBg: "#fff7ed", tagColor: "#c2410c",
+  },
+  ACADEMIC_PERFORMANCE_ALERT: {
+    bg: "#ecfdf5",
+    icon: (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+        <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" stroke="#0f766e" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    ),
+    tag: "Audit", tagBg: "#ecfdf5", tagColor: "#0f766e",
+  },
+  REPLAN_PROPOSAL_PENDING: {
+    bg: "#fef3c7",
+    icon: (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+        <circle cx="18" cy="18" r="3" stroke="#b45309" strokeWidth="2" />
+        <circle cx="6" cy="6" r="3" stroke="#b45309" strokeWidth="2" />
+        <path d="M13 6h3a2 2 0 012 2v7M6 9v12" stroke="#b45309" strokeWidth="2" strokeLinecap="round" />
+      </svg>
+    ),
+    tag: "Detour", tagBg: "#fef3c7", tagColor: "#b45309",
+  },
+  ADMISSION_MILESTONE: {
+    bg: "#dcfce7",
+    icon: (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+        <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" stroke="#15803d" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    ),
+    tag: "Milestone", tagBg: "#dcfce7", tagColor: "#15803d",
+  },
+  VISA_PREDEPARTURE: {
+    bg: "#e0e7ff",
+    icon: (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+        <circle cx="12" cy="12" r="10" stroke="#4338ca" strokeWidth="2" />
+        <line x1="2" y1="12" x2="22" y2="12" stroke="#4338ca" strokeWidth="2" />
+        <path d="M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10 15.3 15.3 0 014-10z" stroke="#4338ca" strokeWidth="2" />
+      </svg>
+    ),
+    tag: "Visa", tagBg: "#e0e7ff", tagColor: "#4338ca",
+  },
+  path: {
+    bg: "#ede9fe",
+    icon: (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+        <path d="M4 17L8 7l4 6 4-4 4 8" stroke="#7c3aed" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    ),
+    tag: "Path", tagBg: "#ede9fe", tagColor: "#7c3aed",
+  },
+  system: {
+    bg: "#f1f5f9",
+    icon: (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+        <path d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" stroke="#475569" strokeWidth="2" strokeLinecap="round" />
+      </svg>
+    ),
+    tag: "System", tagBg: "#f1f5f9", tagColor: "#475569",
+  }
+};
+
+function getNotifCfg(type) {
+  if (!type) return NOTIF_CONFIG.system;
+  const key = String(type).toUpperCase();
+  if (NOTIF_CONFIG[key]) return NOTIF_CONFIG[key];
+  const lowerKey = String(type).toLowerCase();
+  if (NOTIF_CONFIG[lowerKey]) return NOTIF_CONFIG[lowerKey];
+  return NOTIF_CONFIG.system;
+}
+
+function formatNotifTime(dateStr) {
+  if (!dateStr) return "";
+  try {
+    const d = new Date(dateStr);
+    if (isNaN(d.getTime())) return dateStr;
+    const now = new Date();
+    const diffMs = now - d;
+    const diffSec = Math.floor(diffMs / 1000);
+    const diffMin = Math.floor(diffSec / 60);
+    const diffHr = Math.floor(diffMin / 60);
+    const diffDays = Math.floor(diffHr / 24);
+
+    if (diffSec < 60) return "Just now";
+    if (diffMin < 60) return `${diffMin}m ago`;
+    if (diffHr < 24) return `${diffHr}h ago`;
+    if (diffDays === 1) return "Yesterday";
+    if (diffDays < 7) return `${diffDays}d ago`;
+    return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+  } catch (e) {
+    return dateStr;
+  }
+}
 
 function buildPositionLabel(profile) {
   if (!profile) return "Profile unavailable";
@@ -312,31 +475,76 @@ export default function App() {
     };
   }, [activeEmail, pathData]);
 
-  // Topbar Notification Bell State
+  // Topbar Notification Bell State & Local Persistence
+  const READ_NOTIFS_KEY = "admin_read_notif_ids";
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [showNotifDropdown, setShowNotifDropdown] = useState(false);
   const notifDropdownRef = useRef(null);
 
-  const fetchNotifications = async () => {
+  const getStoredReadIds = useCallback(() => {
+    try {
+      return new Set(JSON.parse(localStorage.getItem(READ_NOTIFS_KEY) || "[]"));
+    } catch (e) {
+      return new Set();
+    }
+  }, []);
+
+  const saveStoredReadId = useCallback((id) => {
+    try {
+      const existing = getStoredReadIds();
+      existing.add(id);
+      localStorage.setItem(READ_NOTIFS_KEY, JSON.stringify([...existing]));
+    } catch (e) {
+      console.warn("Could not save read notif id:", e);
+    }
+  }, [getStoredReadIds]);
+
+  const saveAllStoredReadIds = useCallback((ids) => {
+    try {
+      const existing = getStoredReadIds();
+      ids.forEach(id => existing.add(id));
+      localStorage.setItem(READ_NOTIFS_KEY, JSON.stringify([...existing]));
+    } catch (e) {
+      console.warn("Could not save all read notif ids:", e);
+    }
+  }, [getStoredReadIds]);
+
+  const fetchNotifications = useCallback(async () => {
     try {
       const sId = activeEmail || "cbse_pcm_student";
       const res = await fetch(`/api/notifications/${encodeURIComponent(sId)}`);
       if (res.ok) {
         const data = await res.json();
-        setNotifications(data.notifications || []);
-        setUnreadCount(data.unread_count || 0);
+        const rawList = Array.isArray(data.notifications) ? data.notifications : [];
+        const readIds = getStoredReadIds();
+        const formatted = rawList.map(n => {
+          const notifId = n.notification_id || n.id;
+          const isRead = Boolean(n.is_read || readIds.has(notifId));
+          return {
+            ...n,
+            id: notifId,
+            notification_id: notifId,
+            is_read: isRead,
+            unread: !isRead,
+            desc: n.desc || n.message,
+            time: n.time || n.created_at
+          };
+        });
+        setNotifications(formatted);
+        const unread = formatted.filter(n => n.unread).length;
+        setUnreadCount(unread);
       }
     } catch (e) {
       console.warn("[Naavi Header] Could not fetch notifications:", e);
     }
-  };
+  }, [activeEmail, getStoredReadIds]);
 
   useEffect(() => {
     fetchNotifications();
-    const timer = setInterval(fetchNotifications, 60000);
+    const timer = setInterval(fetchNotifications, 30000);
     return () => clearInterval(timer);
-  }, [activeEmail, pathData]);
+  }, [fetchNotifications, pathData]);
 
   useEffect(() => {
     const handleClickOutside = (e) => {
@@ -355,17 +563,34 @@ export default function App() {
     };
   }, []);
 
-  const handleMarkNotificationRead = async (notifId) => {
+  const handleMarkNotificationRead = useCallback(async (notifId) => {
+    saveStoredReadId(notifId);
+    setNotifications(prev =>
+      prev.map(n => {
+        const nId = n.notification_id || n.id;
+        if (nId === notifId) {
+          return { ...n, is_read: true, unread: false };
+        }
+        return n;
+      })
+    );
+    setUnreadCount(prev => Math.max(0, prev - 1));
+
     try {
-      await fetch(`/api/notifications/${notifId}/read`, { method: "POST" });
-      setNotifications(prev => prev.map(n => (n.notification_id === notifId || n.id === notifId) ? { ...n, is_read: true } : n));
-      setUnreadCount(prev => Math.max(0, prev - 1));
+      const sId = activeEmail || "cbse_pcm_student";
+      await fetch(`/api/notifications/${encodeURIComponent(notifId)}/read?student_id=${encodeURIComponent(sId)}`, { method: "POST" });
     } catch (e) {
       console.warn("[Naavi Header] Error marking notification read:", e);
     }
-  };
+  }, [activeEmail, saveStoredReadId]);
 
-  const handleMarkAllRead = async () => {
+  const handleMarkAllRead = useCallback(async () => {
+    const allIds = notifications.map(n => n.notification_id || n.id).filter(Boolean);
+    saveAllStoredReadIds(allIds);
+
+    setNotifications(prev => prev.map(n => ({ ...n, is_read: true, unread: false })));
+    setUnreadCount(0);
+
     try {
       const sId = activeEmail || "cbse_pcm_student";
       await fetch("/api/notifications/read-all", {
@@ -373,12 +598,19 @@ export default function App() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ student_id: sId })
       });
-      setNotifications(prev => prev.map(n => ({ ...n, is_read: true })));
-      setUnreadCount(0);
     } catch (e) {
       console.warn("[Naavi Header] Error marking all notifications read:", e);
     }
-  };
+  }, [activeEmail, notifications, saveAllStoredReadIds]);
+
+  const handleNotifAction = useCallback((notif) => {
+    const notifId = notif.notification_id || notif.id;
+    handleMarkNotificationRead(notifId);
+    if (notif.action_url) {
+      setShowNotifDropdown(false);
+      navigate(notif.action_url);
+    }
+  }, [handleMarkNotificationRead, navigate]);
 
   if (!authed) {
     return (
@@ -421,12 +653,14 @@ export default function App() {
     }
   };
 
-  const handlePathGenerated = (data, input) => {
+  const handlePathGenerated = (data, input, preserveAltIdx = false) => {
     console.log("[Naavi App] Path generated/updated. Data:", data, "Input:", input);
     setPathData(data);
     const checkedInput = input || { current: "", goal: "" };
     setUserInput(checkedInput);
-    setSelectedAltIdx(0);
+    if (!preserveAltIdx) {
+      setSelectedAltIdx(0);
+    }
     // stay on dashboard — path renders inline on right
     if (activeEmail) {
       const inputHash = computeInputHash(checkedInput, profile);
@@ -552,6 +786,21 @@ export default function App() {
             {/* <span className="logo-name">Naavi</span>
             <span className="logo-tag">AI Path Engine</span> */}
           </div>
+          <button
+            type="button"
+            className="sidebar-mobile-close-btn"
+            onClick={(e) => {
+              e.stopPropagation();
+              setSidebarOpen(false);
+            }}
+            aria-label="Close navigation menu"
+            title="Close menu"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
         </div>
 
         <nav className="sidebar-nav">
@@ -637,69 +886,96 @@ export default function App() {
             </div>
 
             {/* Notification Bell positioned at extreme right of top header */}
-            <div className="topbar-notif-container" ref={notifDropdownRef}>
+            <div className="notif-dropdown-wrapper" ref={notifDropdownRef} style={{ position: "relative" }}>
               <button
                 type="button"
-                className={`topbar-bell-btn ${unreadCount > 0 ? "has-unread" : ""}`}
+                className="notif-bell-btn"
                 onClick={() => setShowNotifDropdown(o => !o)}
                 title="Academic Notifications & Deadlines"
                 aria-label="Academic Notifications"
               >
-                <IconBell size={18} />
-                {unreadCount > 0 && <span className="topbar-bell-badge">{unreadCount}</span>}
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+                  <path
+                    d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 01-3.46 0"
+                    stroke="#475569"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+                {unreadCount > 0 && <span className="notif-bell-badge">{unreadCount}</span>}
               </button>
 
               {showNotifDropdown && (
-                <div className="topbar-notif-dropdown">
-                  <div className="topbar-notif-header">
-                    <div className="topbar-notif-title">
-                      <IconBell size={16} />
-                      <span>Notifications</span>
-                      {unreadCount > 0 && <span className="topbar-notif-badge">{unreadCount} unread</span>}
-                    </div>
-                    {unreadCount > 0 && (
-                      <button
-                        type="button"
-                        className="topbar-notif-markall"
-                        onClick={handleMarkAllRead}
-                      >
-                        Mark All Read
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="topbar-notif-list">
-                    {notifications.length === 0 ? (
-                      <div className="topbar-notif-empty">
-                        <IconCheck size={22} color="#10b981" />
-                        <p>All academic milestones are up to date! No pending alerts.</p>
+                <>
+                  <div
+                    className="notif-mobile-backdrop"
+                    onClick={() => setShowNotifDropdown(false)}
+                  />
+                  <div className="notif-dropdown">
+                    <div className="notif-dd-header">
+                      <span className="notif-dd-title">Notifications</span>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                        {unreadCount > 0 && <span className="notif-dd-count">{unreadCount} new</span>}
+                        <button
+                          type="button"
+                          className="notif-mark-all-btn"
+                          onClick={handleMarkAllRead}
+                        >
+                          Mark all read
+                        </button>
                       </div>
-                    ) : (
-                      notifications.map(n => {
-                        const notifId = n.notification_id || n.id;
-                        return (
-                          <div key={notifId} className={`topbar-notif-item ${!n.is_read ? "unread" : ""}`}>
-                            <div className="topbar-notif-item-header">
-                              <span className="topbar-notif-tag">{(n.type || "").replace(/_/g, " ")}</span>
-                              <span className="topbar-notif-time">{n.created_at ? new Date(n.created_at).toLocaleDateString() : ""}</span>
+                    </div>
+
+                    <div className="notif-dd-list">
+                      {notifications.length === 0 ? (
+                        <div className="notif-dd-empty">
+                          <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+                            <path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" stroke="#10b981" strokeWidth="2" strokeLinecap="round" />
+                          </svg>
+                          <p>All academic milestones are up to date! No pending alerts.</p>
+                        </div>
+                      ) : (
+                        notifications.map(n => {
+                          const notifId = n.notification_id || n.id;
+                          const cfg = getNotifCfg(n.type);
+                          const isUnread = Boolean(n.unread ?? !n.is_read);
+                          return (
+                            <div
+                              key={notifId}
+                              className={`notif-dd-item ${isUnread ? "unread" : ""}`}
+                              onClick={() => handleMarkNotificationRead(notifId)}
+                            >
+                              <div className="notif-dd-icon" style={{ background: cfg.bg }}>
+                                {cfg.icon}
+                              </div>
+                              <div className="notif-dd-body">
+                                <div className="notif-dd-item-title" title={n.title}>
+                                  {n.title}
+                                </div>
+                                <div className="notif-dd-item-desc">{n.desc || n.message}</div>
+                                <div className="notif-dd-item-time">{formatNotifTime(n.time || n.created_at)}</div>
+                              </div>
+                              <div className="notif-dd-right">
+                                {isUnread && <div className="notif-unread-dot" />}
+                                <button
+                                  type="button"
+                                  className="notif-item-view-btn"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleNotifAction(n);
+                                  }}
+                                >
+                                  {isUnread ? "Mark read" : "View"}
+                                </button>
+                              </div>
                             </div>
-                            <div className="topbar-notif-item-title">{n.title}</div>
-                            <div className="topbar-notif-item-msg">{n.message}</div>
-                            {!n.is_read && (
-                              <button
-                                type="button"
-                                className="topbar-notif-read-btn"
-                                onClick={() => handleMarkNotificationRead(notifId)}
-                              >
-                                Mark Read
-                              </button>
-                            )}
-                          </div>
-                        );
-                      })
-                    )}
+                          );
+                        })
+                      )}
+                    </div>
                   </div>
-                </div>
+                </>
               )}
             </div>
           </div>
